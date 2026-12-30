@@ -1,13 +1,9 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { toDateKey, todayKey } from "@/lib/utils";
 
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
-const LEVEL_COLOR = ["--grass-0", "--grass-1", "--grass-2", "--grass-3", "--grass-4"];
-const CELL = 16;
-const GAP = 3;
-const PITCH = CELL + GAP;
-const LABEL_W = 20;
 
 function ariaFor(key: string, tKey: string, lvl: number): string {
   const when = key === tKey ? "오늘" : key;
@@ -15,130 +11,123 @@ function ariaFor(key: string, tKey: string, lvl: number): string {
   return lvl > 0 ? `${when} · 운동 ${lvl}단계` : `${when} · 미기록`;
 }
 
-// 깃허브 잔디식 히트맵. data: dateKey → level(1~4, 없으면 미기록).
-// 주 시작 요일을 프로필과 통일(weekStartsOn: 0=일, 1=월)해 월 캘린더와 축을 맞춘다.
-export function Heatmap({
+/**
+ * 월별 잔디. 달마다 미니 달력 한 칸씩(최근 달부터 2열) — 그 달 날짜만 요일 자리에 놓아 달끼리 섞이지 않는다.
+ * (예전 깃허브식 격자는 한 세로줄에 두 달이 섞여 월 구분이 어려웠다)
+ * data: dateKey → level(1~4, 없으면 미기록). 주 시작 요일은 위 월 캘린더와 같은 프로필 설정.
+ */
+export function MonthHeatmap({
   data,
-  weeks = 15,
+  months,
   weekStartsOn = 1,
   onSelect,
+  onOpenMonth,
 }: {
   data: Map<string, number>;
-  weeks?: number;
+  months: Date[]; // 각 달의 1일
   weekStartsOn?: 0 | 1;
   onSelect?: (dateKey: string) => void;
+  onOpenMonth?: (month: Date) => void;
 }) {
-  const today = new Date();
+  return (
+    <div className="grid grid-cols-2 gap-x-4 gap-y-5">
+      {months.map((m) => (
+        <MonthBlock
+          key={toDateKey(m)}
+          month={m}
+          data={data}
+          weekStartsOn={weekStartsOn}
+          onSelect={onSelect}
+          onOpenMonth={onOpenMonth}
+        />
+      ))}
+    </div>
+  );
+}
+
+function MonthBlock({
+  month,
+  data,
+  weekStartsOn,
+  onSelect,
+  onOpenMonth,
+}: {
+  month: Date;
+  data: Map<string, number>;
+  weekStartsOn: 0 | 1;
+  onSelect?: (dateKey: string) => void;
+  onOpenMonth?: (month: Date) => void;
+}) {
   const tKey = todayKey();
-
-  // 그리드 끝 = 이번 주의 마지막 요일(주 시작 기준)
-  const end = new Date(today);
-  end.setDate(end.getDate() + ((weekStartsOn + 6 - end.getDay() + 7) % 7));
-
-  // 시작 커서 = end에서 (weeks*7-1)일 전 → 그 주의 시작 요일로 정렬
-  const cursor = new Date(end);
-  cursor.setDate(cursor.getDate() - (weeks * 7 - 1));
-  cursor.setDate(cursor.getDate() - ((cursor.getDay() - weekStartsOn + 7) % 7));
-
-  const cols: Date[][] = [];
-  for (let w = 0; w < weeks; w++) {
-    const col: Date[] = [];
-    for (let d = 0; d < 7; d++) {
-      col.push(new Date(cursor));
-      cursor.setDate(cursor.getDate() + 1);
-    }
-    cols.push(col);
-  }
-
-  // 월 라벨: 각 컬럼 첫 셀(주 시작일)의 월이 바뀌는 지점에 표시
-  const monthMarks: { ci: number; label: string }[] = [];
-  let prevMonth = -1;
-  cols.forEach((col, ci) => {
-    const m = col[0].getMonth();
-    if (m !== prevMonth) {
-      monthMarks.push({ ci, label: `${m + 1}월` });
-      prevMonth = m;
-    }
-  });
+  const y = month.getFullYear();
+  const m = month.getMonth();
+  const isThisMonth = tKey.startsWith(toDateKey(month).slice(0, 7));
+  const lastDay = new Date(y, m + 1, 0).getDate();
+  const lead = (month.getDay() - weekStartsOn + 7) % 7; // 1일이 놓일 요일 자리
+  const keys = Array.from({ length: lastDay }, (_, i) => toDateKey(new Date(y, m, i + 1)));
+  const doneDays = keys.filter((k) => (data.get(k) ?? 0) > 0).length;
+  const otherYear = y !== Number(tKey.slice(0, 4)); // 1월에 보는 작년 12월 등 → 연도도 표시
 
   return (
-    <div className="overflow-x-auto pb-1">
-      <div style={{ width: LABEL_W + cols.length * PITCH }}>
-        {/* 월 라벨 */}
-        <div className="relative h-4" style={{ marginLeft: LABEL_W }}>
-          {monthMarks.map(({ ci, label }) => (
-            <span
-              key={ci}
-              className="absolute top-0 whitespace-nowrap text-[10px] leading-none text-text-3"
-              style={{ left: ci * PITCH }}
+    <section aria-label={`${y}년 ${m + 1}월 ${doneDays}일 운동`}>
+      <button
+        onClick={() => onOpenMonth?.(month)}
+        className="mb-1.5 flex w-full items-center justify-between rounded-md active:opacity-60"
+        aria-label={`${y}년 ${m + 1}월 달력으로 보기`}
+      >
+        <span
+          className={`flex items-center text-sm font-black ${isThisMonth ? "text-brand-strong" : "text-text"}`}
+        >
+          {otherYear && (
+            <span className="mr-1 text-[10px] font-bold text-text-3">{String(y).slice(2)}년</span>
+          )}
+          {m + 1}월
+          <ChevronRight size={14} className="text-text-3" />
+        </span>
+        {/* '12월 … 18일'만 쓰면 날짜(12월 18일)로 읽혀서 '운동'까지 쓴다 */}
+        <span className="text-[11px] font-semibold tabular-nums text-text-2">
+          <b className="text-[13px] font-black text-text">{doneDays}</b>일 운동
+        </span>
+      </button>
+
+      <div className="grid grid-cols-7 gap-[3px]">
+        {Array.from({ length: 7 }, (_, i) => (
+          <span key={i} className="pb-0.5 text-center text-[9px] font-semibold leading-none text-text-3">
+            {WEEKDAY[(weekStartsOn + i) % 7]}
+          </span>
+        ))}
+        {keys.map((key, i) => {
+          // 아직 안 온 날이라도 완료 기록이 있으면(계획한 운동을 미리 한 경우) 기록으로 표시
+          const lvl = data.get(key) ?? (key > tKey ? -1 : 0);
+          const future = lvl < 0;
+          const isToday = key === tKey;
+          return (
+            <button
+              key={key}
+              onClick={() => onSelect?.(key)}
+              disabled={future}
+              aria-label={ariaFor(key, tKey, lvl)}
+              className="grid aspect-square place-items-center rounded-[5px] text-[10px] font-black leading-none tabular-nums transition active:scale-90"
+              style={{
+                gridColumnStart: i === 0 ? lead + 1 : undefined,
+                color: lvl > 0 ? `var(--grass-ink-${lvl})` : undefined,
+                background:
+                  lvl > 0 ? `var(--grass-${lvl})` : isToday ? "var(--brand-soft)" : "var(--grass-0)",
+                opacity: future ? 0.4 : undefined,
+                // 운동한 날은 아래 두께를 줘 살짝 볼록하게('이번 달' 위젯 타일과 같은 느낌)
+                boxShadow:
+                  lvl > 0 ? `inset 0 -2px 0 color-mix(in srgb, var(--grass-${lvl}) 72%, #000)` : undefined,
+                outline: isToday ? "1.5px solid var(--brand)" : undefined,
+                outlineOffset: "1px",
+              }}
             >
-              {label}
-            </span>
-          ))}
-        </div>
-
-        <div className="flex" style={{ gap: GAP }}>
-          {/* 요일 라벨(월·수·금) */}
-          <div className="flex flex-col" style={{ gap: GAP, width: LABEL_W }}>
-            {Array.from({ length: 7 }).map((_, r) => {
-              const wd = (weekStartsOn + r) % 7;
-              const show = wd === 1 || wd === 3 || wd === 5;
-              return (
-                <div
-                  key={r}
-                  className="flex items-center text-[9px] leading-none text-text-3"
-                  style={{ height: CELL }}
-                >
-                  {show ? WEEKDAY[wd] : ""}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* 잔디 격자 */}
-          <div className="flex" style={{ gap: GAP }}>
-            {cols.map((col, ci) => (
-              <div key={ci} className="flex flex-col" style={{ gap: GAP }}>
-                {col.map((d, di) => {
-                  const key = toDateKey(d);
-                  const future = d > today;
-                  const lvl = future ? -1 : data.get(key) ?? 0;
-                  const isToday = key === tKey;
-                  const unloggedToday = isToday && lvl <= 0;
-                  return (
-                    <button
-                      key={di}
-                      onClick={() => !future && onSelect?.(key)}
-                      disabled={future}
-                      aria-label={ariaFor(key, tKey, lvl)}
-                      title={key}
-                      className="grid place-items-center rounded-[3px] text-[9px] font-black leading-none tabular-nums transition"
-                      style={{
-                        color: lvl > 0 ? `var(--grass-ink-${lvl})` : undefined,
-                        width: CELL,
-                        height: CELL,
-                        background: future
-                          ? "transparent"
-                          : unloggedToday
-                          ? "var(--brand-soft)"
-                          : `var(${LEVEL_COLOR[lvl]})`,
-                        border: future ? "1px dashed var(--border)" : "none",
-                        outline: isToday ? "1.5px solid var(--brand)" : "none",
-                        outlineOffset: "1px",
-                        cursor: future ? "default" : "pointer",
-                      }}
-                    >
-                      {/* 강도 숫자(1 가벼움 ~ 4 빡셈) — 색만으로는 단계 구분이 어려워서 */}
-                      {lvl > 0 ? lvl : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
+              {/* 강도 숫자(1 가벼움 ~ 4 빡셈) — 색만으로는 단계 구분이 어려워서 */}
+              {lvl > 0 ? lvl : null}
+            </button>
+          );
+        })}
       </div>
-    </div>
+    </section>
   );
 }
 

@@ -9,15 +9,19 @@ import {
   eachDayOfInterval,
   addMonths,
   isSameMonth,
+  differenceInCalendarMonths,
 } from "date-fns";
-import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Flame } from "lucide-react";
 import { useSessions, useBodyMetrics, useProfile } from "@/lib/hooks";
 import { toDateKey, todayKey, fmtNum, computeStreak, dateKeyToDate, isSessionDone, dayGrassLevel } from "@/lib/utils";
 import { BODY_PART_META, DEFAULT_LABEL_COLOR } from "@/lib/constants";
-import { Heatmap, HeatmapLegend } from "@/components/heatmap";
+import { MonthHeatmap, HeatmapLegend } from "@/components/heatmap";
 import { DayDetailSheet } from "@/components/day-detail";
 import { SyncPill } from "@/components/sync-pill";
 import type { WorkoutSession, BodyPart } from "@/lib/types";
+
+// 월별 잔디: 처음 보여줄 달 수, '더 보기' 한 번에 늘어나는 달 수
+const GRASS_STEP = 4;
 
 export default function HomePage() {
   const { data: sessions } = useSessions();
@@ -25,6 +29,7 @@ export default function HomePage() {
   const { data: profile } = useProfile();
   const [monthCursor, setMonthCursor] = useState(() => startOfMonth(new Date()));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [grassShown, setGrassShown] = useState(GRASS_STEP);
 
   const weekStartsOn: 0 | 1 = profile?.weekStartsMonday === false ? 0 : 1;
 
@@ -56,17 +61,15 @@ export default function HomePage() {
     return m;
   }, [byDate]);
 
-  // 신규·데이터 적은 유저는 잔디 범위를 좁혀(최소 8주) 휑함을 줄이고, 쌓이면 15주까지 확장.
-  // 첫 완료일~오늘 경과 주 기준. todayKey()를 deps에 둬 날짜가 바뀌면 다시 계산.
+  // 월별 잔디에 보여줄 달(이번 달부터 최근 순). 첫 완료 기록이 있는 달까지만 — 빈 달이 늘어서지 않게(최소 2달).
+  // todayKey()를 deps에 둬 날짜가 바뀌면 다시 계산.
   const today = todayKey();
-  const heatWeeks = useMemo(() => {
-    let min: string | null = null;
-    for (const k of heatData.keys()) if (!min || k < min) min = k;
-    if (!min) return 8;
-    const days = Math.round(
-      (dateKeyToDate(today).getTime() - dateKeyToDate(min).getTime()) / 86400000
-    );
-    return Math.min(15, Math.max(8, Math.floor(days / 7) + 1));
+  const grassMonths = useMemo(() => {
+    let min = today;
+    for (const k of heatData.keys()) if (k < min) min = k;
+    const now = startOfMonth(dateKeyToDate(today));
+    const total = Math.max(2, differenceInCalendarMonths(now, dateKeyToDate(min)) + 1);
+    return Array.from({ length: total }, (_, i) => addMonths(now, -i));
   }, [heatData, today]);
 
   // 연속기록: '완료한 날'만 대상(잔디와 동일 기준)
@@ -104,6 +107,16 @@ export default function HomePage() {
       : ["일", "월", "화", "수", "목", "금", "토"];
 
   const monthLabel = `${monthCursor.getFullYear()}년 ${monthCursor.getMonth() + 1}월`;
+  // 위 통계 칸은 달력에 보이는 달 기준 → 다른 달을 볼 땐 '이번 달' 대신 그 달 이름
+  const statMonth = isSameMonth(monthCursor, dateKeyToDate(today))
+    ? "이번 달"
+    : `${monthCursor.getMonth() + 1}월`;
+
+  // 월별 잔디의 달 이름을 누르면: 위 달력·통계를 그 달로 바꾸고 맨 위로
+  const openMonth = (m: Date) => {
+    setMonthCursor(m);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   return (
     <div className="px-4 pt-4">
@@ -126,9 +139,9 @@ export default function HomePage() {
           }
           sub={streak.current > 0 ? "일째" : "오늘 시작!"}
         />
-        <StatBox label="이번 달 운동" value={monthStats.days} sub="일" />
+        <StatBox label={`${statMonth} 운동`} value={monthStats.days} sub="일" />
         <StatBox
-          label="이번 달 볼륨"
+          label={`${statMonth} 볼륨`}
           value={fmtNum(monthStats.volume)}
           sub={profile?.unit === "lb" ? "lb·회" : "kg·회"}
         />
@@ -192,7 +205,10 @@ export default function HomePage() {
               <button
                 key={key}
                 onClick={() => setSelectedDay(key)}
-                className="flex flex-col items-center gap-1 py-1 rounded-xl active:bg-surface-2 transition"
+                // 앞뒤 달 날짜는 흐리게 — 그 도장까지 이번 달 운동으로 세지 않게
+                className={`flex flex-col items-center gap-1 py-1 rounded-xl active:bg-surface-2 transition ${
+                  inMonth ? "" : "opacity-40"
+                }`}
                 aria-label={`${day.getMonth() + 1}월 ${day.getDate()}일${
                   doneDay ? " 운동 완료" : inProgress ? " 운동 진행 중" : ""
                 }`}
@@ -205,7 +221,7 @@ export default function HomePage() {
                       ? "border-2 border-dashed border-brand/60 font-bold text-brand-strong"
                       : inMonth
                       ? "font-semibold text-text"
-                      : "font-semibold text-text-3/50"
+                      : "font-semibold text-text-3"
                   } ${
                     isToday
                       ? "ring-2 ring-brand ring-offset-2 ring-offset-surface"
@@ -259,12 +275,12 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 잔디 히트맵 */}
+      {/* 월별 잔디 */}
       <section className="rounded-app bg-surface border border-border shadow-[var(--shadow-card)] p-4 mb-4">
         <div className="flex items-center justify-between mb-3">
-          <div className="font-bold">연속기록 잔디</div>
+          <div className="font-bold">월별 운동 기록</div>
           <span className="text-xs text-text-3">
-            최장 {streak.longest}일
+            최장 연속 {streak.longest}일
           </span>
         </div>
         {heatData.size === 0 ? (
@@ -278,17 +294,38 @@ export default function HomePage() {
           </div>
         ) : (
           <>
-            <Heatmap
-              data={heatData}
-              weeks={heatWeeks}
-              weekStartsOn={weekStartsOn}
-              onSelect={setSelectedDay}
-            />
-            <div className="mt-3 flex justify-end">
+            <div className="mb-3 flex items-center justify-between rounded-lg bg-surface-2/60 px-2.5 py-1.5">
+              <span className="text-[11px] font-semibold text-text-2">칸 숫자 = 운동 강도</span>
               <HeatmapLegend />
             </div>
-            <p className="mt-2 text-[11px] leading-snug text-text-3">
-              💡 한 주에 한 번만 운동해도 연속기록은 이어져요. 휴식일엔 그대로 유지돼요.
+            <MonthHeatmap
+              data={heatData}
+              months={grassMonths.slice(0, grassShown)}
+              weekStartsOn={weekStartsOn}
+              onSelect={setSelectedDay}
+              onOpenMonth={openMonth}
+            />
+            {grassMonths.length > GRASS_STEP && (
+              <button
+                onClick={() =>
+                  setGrassShown((n) => (n < grassMonths.length ? n + GRASS_STEP : GRASS_STEP))
+                }
+                className="mt-4 flex h-9 w-full items-center justify-center gap-1 rounded-full bg-surface-2 text-xs font-bold text-text-2 active:scale-[0.99]"
+              >
+                {grassShown < grassMonths.length ? (
+                  <>
+                    이전 달 더 보기 <ChevronDown size={14} />
+                  </>
+                ) : (
+                  <>
+                    접기 <ChevronUp size={14} />
+                  </>
+                )}
+              </button>
+            )}
+            <p className="mt-3 text-[11px] leading-snug text-text-3">
+              💡 달 이름을 누르면 위 달력이 그 달로 바뀌어요.
+              <br />한 주에 한 번만 운동해도 연속기록은 이어져요.
             </p>
           </>
         )}
